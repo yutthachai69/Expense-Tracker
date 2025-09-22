@@ -1,0 +1,18 @@
+Options -Indexes
+
+RewriteEngine On
+
+# 1) If requesting the project root, send to /public/welcome.php
+RewriteRule ^$ public/welcome.php [L]
+
+# 2) If the requested path is not an existing file/dir, rewrite to /public
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^(.*)$ public/$1 [L]
+
+# Protect .env
+<Files ".env">
+  Require all denied
+</Files>
+
+
