@@ -15,7 +15,7 @@ function auth_require_login() {
 }
 
 function auth_login(PDO $pdo, string $email, string $password): bool {
-  $stmt = $pdo->prepare('SELECT id, password_hash FROM users WHERE email = :email');
+  $stmt = $pdo->prepare('SELECT id, password_hash FROM users WHERE email = :email OR display_name = :email');
   $stmt->execute([':email'=>$email]);
   $u = $stmt->fetch();
   if (!$u) return false;

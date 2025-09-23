@@ -14,6 +14,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   $display = trim((string)($_POST['display_name'] ?? ''));
   $email   = trim((string)($_POST['email'] ?? ''));
   $theme   = in_array(($_POST['theme'] ?? 'system'), ['light','dark','system'], true) ? $_POST['theme'] : 'system';
+  $currentPass = (string)($_POST['current_password'] ?? '');
   $pass    = (string)($_POST['password'] ?? '');
   $pass2   = (string)($_POST['password2'] ?? '');
   $avatar  = $_FILES['avatar'] ?? null;
@@ -40,8 +41,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($avatarPath) $params[':a'] = $avatarPath;
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
-    if ($pass !== '' || $pass2 !== '') {
-      if ($pass !== $pass2) { throw new Exception('รหัสผ่านไม่ตรงกัน'); }
+    // Check if user wants to change password
+    if ($currentPass !== '' || $pass !== '' || $pass2 !== '') {
+      // All password fields must be filled
+      if (!$currentPass || !$pass || !$pass2) {
+        throw new Exception('กรุณากรอกรหัสผ่านปัจจุบัน รหัสผ่านใหม่ และยืนยันรหัสผ่านให้ครบถ้วน');
+      }
+      
+      // Verify current password
+      $stmt = $pdo->prepare('SELECT password_hash FROM users WHERE id = :id');
+      $stmt->execute([':id' => $uid]);
+      $user = $stmt->fetch();
+      
+      if (!$user || !password_verify($currentPass, $user['password_hash'])) {
+        throw new Exception('รหัสผ่านปัจจุบันไม่ถูกต้อง');
+      }
+      
+      // Check if new passwords match
+      if ($pass !== $pass2) {
+        throw new Exception('รหัสผ่านใหม่ไม่ตรงกัน');
+      }
+      
+      // Check password strength (minimum 6 characters)
+      if (strlen($pass) < 6) {
+        throw new Exception('รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร');
+      }
+      
+      // Update password
       $hash = password_hash($pass, PASSWORD_DEFAULT);
       $pdo->prepare('UPDATE users SET password_hash=:h WHERE id=:id')->execute([':h'=>$hash, ':id'=>$uid]);
     }
@@ -84,10 +110,12 @@ $user = $stmt->fetch() ?: ['email'=>'','display_name'=>'','theme'=>'system','ava
       <input type="hidden" name="_csrf" value="<?= htmlspecialchars(csrf_token()) ?>">
 
       <div class="md:col-span-2 flex items-center gap-4">
-        <img src="<?= htmlspecialchars($user['avatar_path'] ?: 'https://api.dicebear.com/7.x/initials/svg?seed='.urlencode($user['display_name'] ?: $user['email'])) ?>" alt="avatar" class="h-16 w-16 rounded-full ring-2 ring-slate-200 dark:ring-slate-700 object-cover">
+        <img id="avatarPreview" src="<?= htmlspecialchars($user['avatar_path'] ?: 'https://api.dicebear.com/7.x/initials/svg?seed='.urlencode($user['display_name'] ?: $user['email'])) ?>" alt="avatar" class="h-16 w-16 rounded-full ring-2 ring-slate-200 dark:ring-slate-700 object-cover">
         <div>
-          <label class="block text-sm font-medium mb-1">รูปโปรไฟล์ (สูงสุด 2MB, jpg/png/webp/gif)</label>
-          <input type="file" name="avatar" accept="image/*" class="text-sm">
+          <input type="file" name="avatar" accept="image/*" id="avatarInput" class="hidden">
+          <button type="button" id="avatarButton" class="text-sm text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 hover:underline">
+            <?= $user['avatar_path'] ? 'เปลี่ยนรูป' : 'เพิ่มรูป' ?>
+          </button>
         </div>
       </div>
 
@@ -110,13 +138,33 @@ $user = $stmt->fetch() ?: ['email'=>'','display_name'=>'','theme'=>'system','ava
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">เมื่อบันทึก ระบบจะจดจำธีมและใช้กับทั้งเว็บไซต์โดยอัตโนมัติ</p>
       </div>
 
-      <div class="md:col-span-1">
-        <label class="block text-sm font-medium mb-1">รหัสผ่านใหม่ (ถ้าต้องการเปลี่ยน)</label>
-        <input name="password" type="password" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900/40 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500">
-      </div>
-      <div class="md:col-span-1">
-        <label class="block text-sm font-medium mb-1">ยืนยันรหัสผ่าน</label>
-        <input name="password2" type="password" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900/40 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500">
+      <div class="md:col-span-2">
+        <div class="border-t border-slate-200 dark:border-slate-700 pt-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-lg font-semibold text-slate-900 dark:text-slate-100">ความปลอดภัย</h3>
+            <button type="button" id="togglePasswordChange" class="text-sm text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 hover:underline">
+              เปลี่ยนรหัสผ่าน
+            </button>
+          </div>
+          
+          <div id="passwordChangeForm" class="hidden">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label class="block text-sm font-medium mb-1">รหัสผ่านปัจจุบัน</label>
+                <input name="current_password" type="password" placeholder="กรอกรหัสผ่านปัจจุบัน" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900/40 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500">
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1">รหัสผ่านใหม่</label>
+                <input name="password" type="password" placeholder="รหัสผ่านใหม่" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900/40 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500">
+              </div>
+              <div>
+                <label class="block text-sm font-medium mb-1">ยืนยันรหัสผ่านใหม่</label>
+                <input name="password2" type="password" placeholder="ยืนยันรหัสผ่านใหม่" class="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900/40 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500">
+              </div>
+            </div>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-2">กรอกครบทั้ง 3 ช่องเพื่อเปลี่ยนรหัสผ่าน</p>
+          </div>
+        </div>
       </div>
 
       <div class="md:col-span-2 flex items-center justify-between gap-3">
@@ -128,6 +176,64 @@ $user = $stmt->fetch() ?: ['email'=>'','display_name'=>'','theme'=>'system','ava
       </div>
     </form>
   </main>
+
+  <script>
+    // Avatar preview functionality
+    const avatarInput = document.getElementById('avatarInput');
+    const avatarButton = document.getElementById('avatarButton');
+    const preview = document.getElementById('avatarPreview');
+    
+    // Button click to trigger file input
+    avatarButton.addEventListener('click', function() {
+      avatarInput.click();
+    });
+    
+    // File input change
+    avatarInput.addEventListener('change', function(e) {
+      const file = e.target.files[0];
+      
+      if (file) {
+        // Check file size (2MB limit)
+        if (file.size > 2 * 1024 * 1024) {
+          alert('ไฟล์ใหญ่เกิน 2MB');
+          e.target.value = '';
+          return;
+        }
+        
+        // Check file type
+        const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+        if (!allowedTypes.includes(file.type)) {
+          alert('ไฟล์รูปไม่รองรับ');
+          e.target.value = '';
+          return;
+        }
+        
+        // Show preview
+        const reader = new FileReader();
+        reader.onload = function(e) {
+          preview.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      }
+    });
+    
+    // Password change form toggle
+    const toggleButton = document.getElementById('togglePasswordChange');
+    const passwordForm = document.getElementById('passwordChangeForm');
+    
+    toggleButton.addEventListener('click', function() {
+      if (passwordForm.classList.contains('hidden')) {
+        passwordForm.classList.remove('hidden');
+        toggleButton.textContent = 'ยกเลิก';
+      } else {
+        passwordForm.classList.add('hidden');
+        toggleButton.textContent = 'เปลี่ยนรหัสผ่าน';
+        // Clear password fields when hiding
+        const passwordInputs = passwordForm.querySelectorAll('input[type="password"]');
+        passwordInputs.forEach(input => input.value = '');
+      }
+    });
+  </script>
 </body>
 </html>
 
